@@ -1,4 +1,4 @@
-"""Build the bundled Kanto data set and download card artwork.
+"""Build the bundled National Pokedex and download default-form artwork.
 
 The source data and sprites come from PokeAPI. Re-running this script is safe:
 existing artwork files are kept and the generated JavaScript is replaced.
@@ -22,7 +22,18 @@ CACHE_DIR = ROOT / ".cache"
 DATA_URL = "https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv"
 ART_URL = "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/{id}.png"
 LANGUAGE_ID = 12  # Simplified Chinese
-SPECIES_LIMIT = 151
+SPECIES_LIMIT = 1025
+GENERATION_NAMES = ["", "第一世代", "第二世代", "第三世代", "第四世代", "第五世代", "第六世代", "第七世代", "第八世代", "第九世代"]
+REGIONS = ["", "关都地区", "城都地区", "丰缘地区", "神奥地区", "合众地区", "卡洛斯地区", "阿罗拉地区", "伽勒尔地区", "帕底亚地区"]
+# These species have no Simplified Chinese flavor entry in PokeAPI.
+# Translated from their latest English entries (version 26, Omega Ruby/Alpha Sapphire).
+TRANSLATED_FLAVORS = {
+    494: "当它把自己制造的无限能量分享给其他生物时，对方的全身就会充满力量。",
+    648: "用特殊的发声方式演唱旋律，能够控制听到歌声的人的情绪。",
+    649: "存在于三亿年前的宝可梦。等离子队对它进行了改造，并在它的背上安装了大炮。",
+    720: "据说能用六个圆环和六条巨大的手臂夺取任何想要的东西。力量被封印后，会变成小得多的样子。",
+    721: "从背上的双臂喷出体内的蒸汽，其威力足以吹飞一座山。",
+}
 
 TYPE_NAMES = {
     "normal": "一般",
@@ -156,15 +167,26 @@ def build_data() -> list[dict]:
         base_total = sum(stats.values())
         types = pokemon_types[species_id]
         candidates = flavor_candidates.get(species_id, [])
-        flavor = max(candidates, default=(0, "等待新的图鉴记录。"))[1]
+        flavor = max(candidates, default=(0, TRANSLATED_FLAVORS.get(species_id, "等待新的图鉴记录。")))[1]
         legendary = species_row["is_legendary"] == "1"
         mythical = species_row["is_mythical"] == "1"
+        generation = int(species_row["generation_id"])
+        region = REGIONS[generation]
+        if 899 <= species_id <= 905:
+            region = "洗翠地区"
+        elif species_id in (808, 809):
+            region = "未知地区"
+        elif 1011 <= species_id <= 1017 or species_id in (1019, 1025):
+            region = "北上乡"
         result.append(
             {
                 "id": species_id,
                 "slug": pokemon_row["identifier"],
                 "name": name_row["name"],
                 "genus": name_row["genus"],
+                "generation": generation,
+                "generationName": GENERATION_NAMES[generation],
+                "region": region,
                 "types": types,
                 "typeLabels": [TYPE_NAMES[type_name] for type_name in types],
                 "stats": stats,
@@ -185,7 +207,9 @@ def build_data() -> list[dict]:
 def download_art(species_id: int) -> tuple[int, bool]:
     target = ASSET_DIR / f"{species_id:03d}.png"
     if target.exists() and target.stat().st_size > 1024:
-        return species_id, False
+        with target.open("rb") as image:
+            if image.read(8) == b"\x89PNG\r\n\x1a\n":
+                return species_id, False
     request = urllib.request.Request(
         ART_URL.format(id=species_id),
         headers={"User-Agent": "pokemon-archive-build/1.0"},
@@ -193,8 +217,13 @@ def download_art(species_id: int) -> tuple[int, bool]:
     last_error: Exception | None = None
     for attempt in range(4):
         try:
-            with urllib.request.urlopen(request, timeout=120) as response:
-                target.write_bytes(response.read())
+            with urllib.request.urlopen(request, timeout=30) as response:
+                payload = response.read()
+            if len(payload) <= 1024 or not payload.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise ValueError(f"Invalid artwork {species_id}")
+            temporary = target.with_suffix(".png.part")
+            temporary.write_bytes(payload)
+            temporary.replace(target)
             return species_id, True
         except Exception as error:
             last_error = error
@@ -204,25 +233,26 @@ def download_art(species_id: int) -> tuple[int, bool]:
 
 def main() -> None:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    flavor_cache = CACHE_DIR / "pokemon_species_flavor_text.csv"
-    if not flavor_cache.exists() and Path("/tmp/poke-flavor.csv").exists():
-        flavor_cache.write_bytes(Path("/tmp/poke-flavor.csv").read_bytes())
     ASSET_DIR.mkdir(parents=True, exist_ok=True)
     data = build_data()
+    downloaded = 0
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        futures = [executor.submit(download_art, species_id) for species_id in range(1, SPECIES_LIMIT + 1)]
+        for completed, future in enumerate(as_completed(futures), 1):
+            _, created = future.result()
+            downloaded += int(created)
+            if completed % 100 == 0:
+                print(f"Artwork ready: {completed}/{SPECIES_LIMIT}", flush=True)
+
+    # Publish data only after every referenced artwork file is ready.
     payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-    (ROOT / "data.js").write_text(
+    temporary = ROOT / ".data.js.tmp"
+    temporary.write_text(
         "/* Generated from PokeAPI. Run build_data.py to refresh. */\n"
         f"const POKEMON_DATA = {payload};\n",
         encoding="utf-8",
     )
-
-    downloaded = 0
-    with ThreadPoolExecutor(max_workers=8) as executor:
-        futures = [executor.submit(download_art, species_id) for species_id in range(1, SPECIES_LIMIT + 1)]
-        for future in as_completed(futures):
-            _, created = future.result()
-            downloaded += int(created)
-
+    temporary.replace(ROOT / "data.js")
     print(f"Wrote {len(data)} Pokemon records and {downloaded} new artwork files.")
 
 

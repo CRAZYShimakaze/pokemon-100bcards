@@ -73,7 +73,7 @@ try {
     await subject.page.waitForFunction(()=>game.screen==='result');
     await subject.page.waitForFunction(()=>game.artReady);
     await subject.page.evaluate(()=>document.fonts.ready);
-    check(await subject.page.evaluate(()=>game.viewed.id>=1 && game.viewed.id<=151 && !!game.viewed.pokemon),'single pull is Pokemon');
+    check(await subject.page.evaluate(()=>POKEMON_DATA.some(p=>p.id===game.viewed.id) && !!game.viewed.pokemon),'single pull is Pokemon');
     check(await subject.page.locator('#personCard .life').innerText().then(t=>t.includes('身高')&&t.includes('体重')),'Pokemon facts in original card');
     check(await subject.page.evaluate(()=>game.save.packs['base:1']===19),'single exact cost');
     await subject.page.screenshot({path:`${output}/${prefix}-reveal.png`});
@@ -129,6 +129,39 @@ try {
   check(!pending.errors.length,pending.errors.join('\n'));
   await pending.context.close();
   passed.push('predrawn card survives reload');
+  const national=await setup({seed:seed()});
+  check(await national.page.evaluate(()=>POKEMON_DATA.length===1025 && new Set(POKEMON_DATA.map(p=>p.id)).size===1025),'1025 unique species');
+  check(await national.page.locator('#gameTagline').innerText().then(text=>text.includes('1025')),'National Dex headline');
+  const reachable=await national.page.evaluate(()=>{
+    const original=Math.random;
+    const samples=[152,252,387,495,650,722,810,906,1000,1025];
+    try{
+      return samples.map(id=>{
+        const pokemon=POKEMON_DATA.find(p=>p.id===id);
+        const pool=POKEMON_DATA.filter(p=>p.rarity===pokemon.rarity);
+        const rolls=[{C:0,UC:.9,R:.995,UR:.9999,EX:.999999}[pokemon.rarity],(pool.findIndex(p=>p.id===id)+.5)/pool.length];
+        Math.random=()=>rolls.shift();
+        return {wanted:id,drawn:game.draw('base:1').id};
+      });
+    }finally{Math.random=original;}
+  });
+  check(reachable.every(row=>row.wanted===row.drawn),'new generations are reachable through the basic pack');
+  await national.context.close();
+  const newest=await setup({mobile:true,seed:{...seed(),pending:{cards:['1025:0'],queue:[],wishId:0,pack:'base:1',rest:[]}}});
+  await newest.page.locator('#pouch').click();
+  await newest.page.waitForFunction(()=>game.screen==='result'&&game.artReady);
+  check(await newest.page.locator('#personName').innerText()==='桃歹郎','last National Dex species name');
+  check(await newest.page.locator('#personCard .origin').innerText().then(text=>text.includes('北上乡')&&text.includes('第九世代')),'new species generation and region');
+  check(await newest.page.locator('#personCard').evaluate(card=>card.scrollHeight<=card.clientHeight+1),'new species card fits original layout');
+  await newest.page.screenshot({path:`${output}/mobile-national-dex.png`});
+  check(!newest.errors.length,newest.errors.join('\n'));
+  await newest.context.close();
+  const upgrade=await setup({seed:{...seed(7),keys:['1:0','25:0','150:0'],favorites:['25:0']}});
+  check(await upgrade.page.evaluate(()=>game.save.keys.join(',')==='1:0,25:0,150:0'&&game.save.favorites.includes('25:0')&&game.save.packs['base:1']===7),'0.2 collection, favorites and balance survive expansion');
+  await upgrade.page.locator('#binderButton').click();
+  check(await upgrade.page.locator('#binderCount').innerText().then(text=>text.replace(/\D/g,'').includes('1025')),'National Dex total in binder');
+  await upgrade.context.close();
+  passed.push('1025 species, new generations reachable, ninth-generation card and existing 0.2 save verified');
   const rare=await setup({motion:'no-preference',seed:{...seed(),keys:['150:0'],pending:{cards:['150:0'],queue:[],wishId:0,pack:'base:1',rest:[]}}});
   // The original floating pack never becomes geometrically stationary.
   await rare.page.locator('#pouch').click({force:true});

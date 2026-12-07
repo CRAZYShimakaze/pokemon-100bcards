@@ -18,7 +18,7 @@ function pokemonPerson(id) {
   return {
     id:pokemon.id, age:0, name:pokemon.name, pokemon,
     tier, score:pokemon.baseTotal, attributes, tags:[],
-    place:'关都地区', nation:'关都地区', era:'第一世代', profile:'pokemon',
+    place:pokemon.region, nation:pokemon.region, era:pokemon.generationName, profile:'pokemon',
     birth:1996, year:1996, life:null, remaining:0, female:false,
     role:pokemon.genus, historical:null, wish:'', wishId:0, wishKind:'',
   };
@@ -30,7 +30,7 @@ function pokemonDraw(key, state, lv) {
     ? kind.famous.regularTiers.reduce((values, tier) => { values[tier] = 1; return values; }, [0,0,0,0,kind.famous.urChance])
     : urPityWeights(pityWeights(kind.weights), lv);
   const candidates = POKEMON_DATA.filter(p => !kind.pokemonTypes || p.types.some(type => kind.pokemonTypes.includes(type)));
-  // A type pack can only roll tiers present in its pool. Shown odds use this same pool.
+  // A type pack can only roll tiers present in its pool.
   const available = weights.map((weight, tier) => candidates.some(p => POKE_TIER[p.rarity] === tier) ? weight : 0);
   const tier = rollCardTier(available);
   const pool = candidates.filter(p => POKE_TIER[p.rarity] === tier);
@@ -119,5 +119,10 @@ function pokemonConfigureTrophies() {
   const limits={cards:[10,30,60,100,151],r:[1,5,10,20,30],sr:[1,5,15,30,45],ssr:[1,3,7,14],ur:[1,3,5],kinds:[3,6,9,12],fav:[1,5,20,50,100],total:[10,20,40,60,80]};
   const tracks=TROPHY_TRACKS.filter(track=>keep.has(track.id));
   for(const track of tracks) if(limits[track.id]) track.steps=track.steps.map(([,grade],i)=>[limits[track.id][i],grade]).filter(([n])=>n!==undefined);
+  tracks.splice(tracks.length-1,0,{
+    id:'national',name:'全国图鉴',goal:n=>`收录 ${n} 种宝可梦`,
+    steps:[[251,1],[386,2],[649,3],[809,4],[POKEMON_DATA.length,4]],
+    value:()=>save.keys.length,
+  });
   TROPHY_TRACKS.splice(0,TROPHY_TRACKS.length,...tracks);
 }

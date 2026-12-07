@@ -48,6 +48,7 @@ replace_block('    <dl class="life">', '    ${radarMarkup(p.attributes)}', '''  
 ''')
 replace('<div class="tags-heading"><strong>天赋</strong></div>${tags?', '<div class="tags-heading"><strong>属性</strong></div>${tags?')
 replace("${safe(p.place)} · ${Math.floor(p.age/12)||p.age}${p.age>=12?'岁':'个月'}", "${safe(p.pokemon.typeLabels.join(' / '))} · ${safe(p.pokemon.genus)}")
+replace('已收录 ${number(save.keys.length)} 张卡 · ${number(save.favorites.length)} 张已收藏', '已收录 ${number(save.keys.length)} / ${number(POKEMON_DATA.length)} 种 · ${number(save.favorites.length)} 张已收藏')
 replace('${safe(person.place)} · ${person.score} 分', '${safe(person.pokemon.typeLabels.join(\' / \'))} · 种族值 ${person.score}')
 
 replace_block('function cardScoreDetails(person){', 'function lifeDetails(person){', 'function cardScoreDetails(person){pokemonScoreDetails(person);}')
@@ -62,7 +63,7 @@ replace_block('function rules(){', 'function attributeDetails(index){', "functio
 
 replace("heading.firstElementChild.textContent=tr('1000亿');", "heading.firstElementChild.textContent='宝可梦';")
 replace("heading.lastChild.nodeValue=tr('分之一');", "heading.lastChild.nodeValue='收藏卡';")
-replace("byId('gameTagline').textContent=tr('从地球历史上的所有人类中抽一个！');", "byId('gameTagline').textContent='从关都地区的 151 只宝可梦中抽一个！';")
+replace("byId('gameTagline').textContent=tr('从地球历史上的所有人类中抽一个！');", "byId('gameTagline').textContent=`从全国图鉴的 ${POKEMON_DATA.length} 只宝可梦中抽一个！`;")
 replace("document.title=tr('1000亿分之一');", "document.title='宝可梦收藏卡';")
 replace('function detectLang(){', "function detectLang(){return 'zh';\n")
 replace('const stepGoal=(track,k)=>', 'pokemonConfigureTrophies();\nconst stepGoal=(track,k)=>')
@@ -80,7 +81,7 @@ replace('if(v>>61n!==5n)return null;', 'if(v>>61n!==6n)return null;')
 
 # Keep original dialogs and close handling, replace only the About dialog content.
 replace_block('function showAbout(){', "byId('aboutButton').addEventListener", '''function showAbout(){
-  openDialog('关于', '<p>宝可梦收藏卡 0.2.0。界面与开包动画改编自 100bcards，宝可梦数据及绘像来自 PokeAPI。</p><p>这是非官方同人版本。进度保存在当前浏览器，与原版独立。</p>');
+  openDialog('关于', '<p>宝可梦收藏卡 0.3.0。收录全国图鉴 1025 只宝可梦。界面与开包动画改编自 100bcards，宝可梦数据及绘像来自 PokeAPI。</p><p>这是非官方同人版本。进度保存在当前浏览器，与原版独立。</p>');
 }
 ''')
 replace('aria-label="抽到的人生档案"', 'aria-label="抽到的宝可梦档案"')
