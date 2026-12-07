@@ -1,0 +1,11 @@
+{
+  "name": "kanto-field-archive",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "verify": "node verify.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "1.56.1"
+  }
+}
