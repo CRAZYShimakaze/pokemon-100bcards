@@ -26,10 +26,16 @@ function pokemonPerson(id) {
 
 function pokemonDraw(key, state, lv) {
   const kind = packKind(key);
-  const weights = kind.famous
-    ? kind.famous.regularTiers.reduce((values, tier) => { values[tier] = 1; return values; }, [0,0,0,0,kind.famous.urChance])
-    : urPityWeights(pityWeights(kind.weights), lv);
   const candidates = POKEMON_DATA.filter(p => !kind.pokemonTypes || p.types.some(type => kind.pokemonTypes.includes(type)));
+  let weights;
+  if(kind.famous){
+    const {regularTiers,urChance}=kind.famous;
+    const counts=RARITIES.map((_,tier)=>candidates.filter(p=>POKE_TIER[p.rarity]===tier).length);
+    const total=regularTiers.reduce((sum,tier)=>sum+counts[tier],0);
+    weights=counts.map((count,tier)=>tier===4?urChance:regularTiers.includes(tier)?(1-urChance)*count/total:0);
+  }else{
+    weights=urPityWeights(pityWeights(kind.weights), lv);
+  }
   // A type pack can only roll tiers present in its pool.
   const available = weights.map((weight, tier) => candidates.some(p => POKE_TIER[p.rarity] === tier) ? weight : 0);
   const tier = rollCardTier(available);
@@ -95,7 +101,7 @@ function pokemonConfigurePacks() {
   PACK_KINDS.base.name='基础包';
   PACK_KINDS.famous.name='进化宝可梦包';
   PACK_KINDS.goldFamous.name='黄金传说包';
-  PACK_KINDS.goldFamous.famous={regularTiers:[4],urChance:0};
+  PACK_KINDS.goldFamous.famous={regularTiers:[3],urChance:.05};
 }
 
 function pokemonMigrate() {

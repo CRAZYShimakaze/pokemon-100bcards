@@ -129,6 +129,33 @@ try {
   check(!pending.errors.length,pending.errors.join('\n'));
   await pending.context.close();
   passed.push('predrawn card survives reload');
+  const golden=await setup({seed:{...seed(),packs:{'goldFamous:1':2},currentPack:'goldFamous:1'}});
+  const probabilities=await golden.page.evaluate(()=>{
+    const original=Math.random,result={};
+    try{
+      for(const key of ['goldFamous:1','famous:1']){
+        const counts=[0,0,0,0,0];
+        for(let i=0;i<10000;i++){
+          let first=true;
+          Math.random=()=>{if(first){first=false;return (i+.5)/10000;}return .5;};
+          counts[game.draw(key).tier]++;
+        }
+        result[key]=counts;
+      }
+      Math.random=()=>.5;game.createPending();
+      return result;
+    }finally{Math.random=original;}
+  });
+  check(probabilities['goldFamous:1'].join(',')==='0,0,0,9500,500','golden pack is exactly 95% SSR and 5% UR across stratified rolls');
+  check(probabilities['famous:1'][4]===100,'evolution pack UR chance is exactly 1% across stratified rolls');
+  await golden.page.reload({waitUntil:'networkidle'});
+  check(await golden.page.evaluate(()=>game.pending.tier===3),'golden SSR predraw survives reload');
+  await golden.page.locator('#pouch').click();
+  await golden.page.waitForFunction(()=>game.screen==='result');
+  check(await golden.page.evaluate(()=>game.viewed.tier===3&&game.save.packs['goldFamous:1']===1),'golden pack opens an SSR and consumes one pack');
+  check(!golden.errors.length,golden.errors.join('\n'));
+  await golden.context.close();
+  passed.push('golden pack 95% SSR/5% UR, evolution pack 1% UR, actual golden SSR opening and reload verified');
   const national=await setup({seed:seed()});
   check(await national.page.evaluate(()=>POKEMON_DATA.length===1025 && new Set(POKEMON_DATA.map(p=>p.id)).size===1025),'1025 unique species');
   check(await national.page.locator('#gameTagline').innerText().then(text=>text.includes('1025')),'National Dex headline');

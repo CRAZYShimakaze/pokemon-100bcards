@@ -81,7 +81,7 @@ replace('if(v>>61n!==5n)return null;', 'if(v>>61n!==6n)return null;')
 
 # Keep original dialogs and close handling, replace only the About dialog content.
 replace_block('function showAbout(){', "byId('aboutButton').addEventListener", '''function showAbout(){
-  openDialog('关于', '<p>宝可梦收藏卡 0.3.0。收录全国图鉴 1025 只宝可梦。界面与开包动画改编自 100bcards，宝可梦数据及绘像来自 PokeAPI。</p><p>这是非官方同人版本。进度保存在当前浏览器，与原版独立。</p>');
+  openDialog('关于', '<p>宝可梦收藏卡 0.3.1。收录全国图鉴 1025 只宝可梦。界面与开包动画改编自 100bcards，宝可梦数据及绘像来自 PokeAPI。</p><p>这是非官方同人版本。进度保存在当前浏览器，与原版独立。</p>');
 }
 ''')
 replace('aria-label="抽到的人生档案"', 'aria-label="抽到的宝可梦档案"')
