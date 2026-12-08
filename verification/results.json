@@ -2,6 +2,10 @@
   "passed": [
     "desktop: original layout, single, automatic ten-pull, summary/details, binder, market, trophies, reload",
     "mobile: original layout, single, automatic ten-pull, summary/details, binder, market, trophies, reload",
+    "all 42 pack variants: exact ten-pack cost, 10/30/50/100 cards, predraw, experience, pools, double taps and golden automatic summary",
+    "selected-pack availability, equal-count switching, no mixed sizes, hundred-card reload/parking/resume, storage failure rollback and retry",
+    "all 42 mobile pack selectors, full hundred-card automatic summary, last-card details and ten-dot progress",
+    "seeded comparison with ten actual single-pack openings: same cards, levels, chests and pity including crossing level 100",
     "existing Pokemon save migrates with collection and balance retained",
     "predrawn card survives reload",
     "golden pack 95% SSR/5% UR, evolution pack 1% UR, actual golden SSR opening and reload verified",

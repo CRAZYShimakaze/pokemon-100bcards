@@ -9629,8 +9629,15 @@ function load(){
     const gifted=Array.isArray(raw.gifted)?raw.gifted.filter(key=>present.has(key)):[];
     const urPity=readUrPity(raw.urPity,keys,gifted);
     // a pre-drawn pack keeps all of its cards, so neither a reload nor a detour can redraw it
-    const readPending=p=>validPack(p?.cards)?{cards:p.cards.slice(0,1),queue:validDramaQueue(p.queue),name:typeof p.name==='string'?p.name.slice(0,20):undefined,wishId:p.wishId,pack:validPackKey(p.pack)?p.pack:'base:1',
-      rest:Array.isArray(p.rest)&&p.rest.length<10&&p.rest.every(c=>c&&validPack([c.key])&&Number.isInteger(c.tier))?p.rest.map(c=>({key:c.key,wishId:c.wishId,queue:validDramaQueue(c.queue),tier:c.tier})):undefined}:null;
+    const readPending=p=>{
+      if(!validPack(p?.cards))return null;
+      const pack=validPackKey(p.pack)?p.pack:'base:1',batch=p.batch===10?10:1;
+      const validRest=Array.isArray(p.rest)&&p.rest.length<packCards(pack)*batch&&p.rest.every(c=>c&&validPack([c.key])&&Number.isInteger(c.tier));
+      if(batch===10&&(!validRest||p.rest.length!==packCards(pack)*10-1||!(packs[pack]>=10)))return null;
+      return {cards:p.cards.slice(0,1),queue:validDramaQueue(p.queue),name:typeof p.name==='string'?p.name.slice(0,20):undefined,wishId:p.wishId,pack,batch,
+        rest:validRest?p.rest.map(c=>({key:c.key,wishId:c.wishId,queue:validDramaQueue(c.queue),tier:c.tier})):undefined};
+    };
+
     let pending=readPending(raw.pending);
     const parked=Object.fromEntries(Object.entries(raw.parked&&typeof raw.parked==='object'?raw.parked:{}).filter(([k])=>validPackKey(k)).map(([k,p])=>[k,readPending(p)]).filter(([,p])=>p).slice(0,80));
     if(pending){
@@ -12633,25 +12640,35 @@ function finishPack(){
   if(opening||progress<1||!pending||!hasPack())return;
   opening=true;
   pouch.setAttribute('aria-busy','true');
+  const snapshot=JSON.stringify(save),chargeSize=chargeQueue.length;
   let person=pending;
   revealQueue=[];
-  const packKey=save.pending?.pack??save.currentPack,total=packCards(packKey);
+  const packKey=save.pending?.pack??save.currentPack,batch=save.pending?.batch===10?10:1,size=packCards(packKey),total=size*batch;
+  if((save.packs[packKey]??0)<batch){recoverPackInput();return;}
+  let group=[];
   const pityProgress=packPityProgress(),rest=save.pending?.rest;
   const collect=(who,queue)=>{
     collectCard(who,queue);
     advancePackPity(pityProgress,who.tier);
+    group.push(who);
+    if(group.length===size){save.draws++;trophyOnPack(packKey,group);pityAfterPack(group);group=[];}
   };
   if(save.pending?.name&&packKey.split(':')[0]==='past'){(save.pastLives??={})[personKey(person)]=save.pending.name;pastName='';}
   if(save.pending?.name&&packKey.split(':')[0]==='namesake'){(save.nameOverrides??={})[personKey(person)]=save.pending.name;person={...person,name:save.pending.name};pastName='';}
-  save.draws++;trophyDay();
+  trophyDay();
   collect(person,save.pending?.queue??save.drama.queue);
   if(rest)for(const card of rest){const who=applyWish(loadPerson(card.key),card.wishId);collect(who,card.queue);revealQueue.push(who);}
   else for(let n=1;n<total;n++){const next=drawFromPack(packKey,save.drama,pityProgress.lv);const who=availableWish(next.person,new Set(save.wishHistory));collect(who,next.queue);revealQueue.push(who);}
   revealTotal=total;
-  if(save.packs[packKey]){save.packs[packKey]--;if(!save.packs[packKey]){delete save.packs[packKey];save.currentPack=ownedPacks()[0]??'base:1';}}
+  if(save.packs[packKey]){save.packs[packKey]-=batch;if(!save.packs[packKey]){delete save.packs[packKey];save.currentPack=ownedPacks()[0]??'base:1';}}
   save.pending=null;
-  {const people=[person,...revealQueue];trophyOnPack(packKey,people);pityAfterPack(people);addCharge(people.map(p=>p.tier));}
-  storeSave();counters();
+  addCharge([person,...revealQueue].map(p=>p.tier));
+  storeSave();
+  if(storageIssue&&batch===10){
+    save=JSON.parse(snapshot);pending=savedPending();revealQueue=[];revealTotal=1;chargeQueue.length=chargeSize;applyLevel();recoverPackInput();counters();
+    byId('basicTenPullStatus').textContent='未能保存开包结果，卡包未扣除，可稍后重试。';return;
+  }
+  counters();
   const rect=pouch.getBoundingClientRect();
   stage.classList.add('opening');
   pack3d.flyStart=performance.now();wakePack();
@@ -12737,7 +12754,7 @@ function lifeDetails(person){
   const approximate='';
   placementDetails('寿命排名',lifespanTier(person.life),approximate+formatAge(person.life).replace(/<\/?strong>/g,''),lifespanPlacement(person.life));
 }
-function rules(){openDialog('开包说明','<p>每包一张宝可梦卡。点击卡包，或向右拖动封口即可撕开。普通包十连会自动逐张展示，最后显示结果总览。</p><p>相同编号代表同一只宝可梦。市场、升级与宝箱沿用原版流程。</p>');}
+function rules(){openDialog('开包说明','<p>点击卡包，或向右拖动封口即可撕开。当前选中的同一种卡包满 10 包即可十连，保留每包原有张数，自动逐张展示并显示结果总览。</p><p>相同编号代表同一只宝可梦。市场、升级与宝箱沿用原版流程。</p>');}
 function attributeDetails(index){
   const item=viewed?.attributes[index];if(!item)return;
   openDialog(item.name,`<div class="rank-panel ${RARITIES[item.tier].key}"><strong>${item.value}</strong><small>${safe(viewed.name)} · ${item.name}种族值</small></div><p>六项种族值来自宝可梦公开图鉴数据。</p>`);
@@ -12950,7 +12967,8 @@ function updateAgain(source){
     const shown=revealTotal-revealQueue.length;
     progress.textContent=`${shown} / ${revealTotal}`;
     label.textContent=revealQueue.length?'下一张':'下一包';
-    dots.innerHTML=Array.from({length:revealTotal},(_,i)=>`<i class="${i<shown?'on':''}"></i>`).join('');
+    const steps=Math.min(10,revealTotal),done=Math.ceil(shown*steps/revealTotal);
+    dots.innerHTML=Array.from({length:steps},(_,i)=>`<i class="${i<done?'on':''}"></i>`).join('');
     return;
   }
   label.textContent='下一包';dots.innerHTML='';
@@ -14079,7 +14097,7 @@ Object.assign(I18N.en.words,{'关于':'About','隐私政策':'Privacy policy','�
 document.addEventListener('langchange',paintLangButton);
 document.addEventListener('langchange',paintAboutButton);
 function showAbout(){
-  openDialog('关于', '<p>宝可梦收藏卡 0.3.1。收录全国图鉴 1025 只宝可梦。界面与开包动画改编自 100bcards，宝可梦数据及绘像来自 PokeAPI。</p><p>这是非官方同人版本。进度保存在当前浏览器，与原版独立。</p>');
+  openDialog('关于', '<p>宝可梦收藏卡 0.4.0。收录全国图鉴 1025 只宝可梦。界面与开包动画改编自 100bcards，宝可梦数据及绘像来自 PokeAPI。</p><p>这是非官方同人版本。进度保存在当前浏览器，与原版独立。</p>');
 }
 
 byId('aboutButton').addEventListener('click',()=>{
@@ -14144,7 +14162,7 @@ fitDock();
 window.requestIdleCallback?.(prepareCardBackArt);
 
 
-(function installBasicTenPull() {
+(function installTenPull() {
     if (!document.getElementById('homeView') || document.getElementById('basicTenPull')) return;
     // This extension runs inside the original game's closure.
     if (typeof save === 'undefined' || typeof packCards !== 'function' ||
@@ -14197,7 +14215,7 @@ window.requestIdleCallback?.(prepareCardBackArt);
     const button = document.createElement('button');
     button.type = 'button';
     button.id = 'basicTenPull';
-    button.title = '消耗 10 个基础包，连续展示 10 张卡';
+    button.title = '消耗当前选中的同一种卡包 10 个，自动展示全部卡片';
     const status = document.createElement('p');
     status.id = 'basicTenPullStatus';
     status.setAttribute('role', 'status');
@@ -14237,7 +14255,7 @@ window.requestIdleCallback?.(prepareCardBackArt);
       autoHint.hidden = true;
       views.result.classList.add('ten-pull-summary-mode');
       summary.innerHTML = `<h2 id="tenPullSummaryTitle" tabindex="-1">十连结果</h2>
-        <p>点击卡片查看详情</p><div class="binder-list">${autoSession.people.map((person, index) => {
+        <p>${autoSession.packCount} 包 · 共 ${autoSession.people.length} 张 · 点击卡片查看详情</p><div class="binder-list">${autoSession.people.map((person, index) => {
           const grade = RARITIES[person.tier].key;
           return `<article class="binder-card rarity-frame ${grade}" style="--i:${index}">
             <button type="button" class="binder-open" data-summary-index="${index}" aria-label="查看${safe(nameOf(person))}">
@@ -14277,12 +14295,13 @@ window.requestIdleCallback?.(prepareCardBackArt);
     const originalFinishPack = finishPack;
     finishPack = function () {
       const key = save.pending?.pack ?? save.currentPack;
+      const count = save.pending?.batch === 10 ? 10 : 1;
       const first = pending;
       const draws = save.draws;
       const result = originalFinishPack();
-      if (key === 'base:10' && save.draws === draws + 1) {
+      if ((count === 10 || key === 'base:10') && save.draws === draws + count) {
         stopAutomaticReveal();
-        autoSession = {people:[first, ...revealQueue]};
+        autoSession = {people:[first, ...revealQueue], packCount:count};
       }
       return result;
     };
@@ -14339,18 +14358,20 @@ window.requestIdleCallback?.(prepareCardBackArt);
     });
 
     let busy = false;
-    let displayedCount = null;
+    let displayedState = null;
     function canOpen() {
       return !busy && screen === 'home' && !opening && !swapping && !grip &&
-        progress === 0 && !dialog.open && !chestBusy && shownCount('base:1') >= 10;
+        progress === 0 && !dialog.open && !chestBusy && shownCount(save.currentPack) >= 10;
     }
     function refresh() {
-      const count = shownCount('base:1');
+      const key = save.currentPack, count = shownCount(key), cards = packCards(key);
+      const state = `${key}/${count}`;
       // The original language observer may translate this node. Only rewrite it
       // when the inventory changes, so the two observers cannot trigger a loop.
-      if (count !== displayedCount) {
-        displayedCount = count;
-        button.textContent = `普通包十连开 · 剩余 ${count} 包`;
+      if (state !== displayedState) {
+        displayedState = state;
+        button.textContent = `${packKind(key).name}${cards > 1 ? `（${cards}张）` : ''}十连开 · 剩余 ${count} 包`;
+        button.title = `消耗 10 个${packKind(key).name}（每包 ${cards} 张），共展示 ${cards * 10} 张卡`;
       }
       const disabled = !canOpen();
       if (button.disabled !== disabled) button.disabled = disabled;
@@ -14365,23 +14386,19 @@ window.requestIdleCallback?.(prepareCardBackArt);
       try {
         // Abort before changing inventory if the backup cannot be written.
         localStorage.setItem(STORE + ':ten-pull-backup', snapshot);
-        parkPending();
-        save.packs['base:1'] -= 10;
-        if (!save.packs['base:1']) delete save.packs['base:1'];
-        save.packs['base:10'] = (save.packs['base:10'] || 0) + 1;
-        save.currentPack = 'base:10';
+        prepareTenPull();
         storeSave();
         if (storageIssue) throw new Error('存档写入失败');
         syncCurrentPack();
       } catch (error) {
-        // Restore both the page state and the saved inventory on a failed conversion.
+        // Restore the pre-drawn pack and inventory when preparation cannot be saved.
         save = JSON.parse(snapshot);
         pending = savedPending();
         storeSave();
         try { syncCurrentPack(); } catch { /* Original inventory is already restored. */ }
         busy = false;
         status.textContent = '未能开始十连开，卡包数量已恢复。请检查浏览器存储空间。';
-        console.warn('[100bcards 十连开] 合包失败', error);
+        console.warn('[宝可梦 十连开] 准备失败', error);
         refresh();
         return;
       }
@@ -14391,13 +14408,56 @@ window.requestIdleCallback?.(prepareCardBackArt);
         autoTear({ detail: 0 });
       } catch (error) {
         recoverPackInput();
-        status.textContent = '十连包已保存，可点击中间的卡包继续开包。';
+        status.textContent = '十连结果已保存，可点击中间的卡包继续开包。';
         console.warn('[100bcards 十连开] 开包中断', error);
       } finally {
         busy = false;
         refresh();
       }
     });
+
+    function prepareTenPull() {
+      createPending();
+      if (save.pending.batch === 10) return;
+      const original = save, firstPack = save.pending, key = firstPack.pack;
+      const size = packCards(key), rest = [];
+      // Simulate ten ordinary openings on a copy, including pity and level changes.
+      // The first pack retains every card already drawn before the batch started.
+      try {
+        save = JSON.parse(JSON.stringify(original));
+        const progress = packPityProgress();
+        for (let pack = 0; pack < 10; pack++) {
+          const people = [];
+          for (let card = 0; card < size; card++) {
+            let entry;
+            if (pack === 0 && card === 0) {
+              entry = {key:firstPack.cards[0], wishId:firstPack.wishId, queue:firstPack.queue};
+            } else if (pack === 0 && firstPack.rest?.[card - 1]) {
+              entry = firstPack.rest[card - 1];
+            } else {
+              const next = drawFromPack(key, save.drama, progress.lv);
+              const person = availableWish(next.person, new Set(save.wishHistory));
+              entry = {key:personKey(person), wishId:person.wishId, queue:next.queue};
+            }
+            const person = applyWish(loadPerson(entry.key), entry.wishId);
+            collectCard(person, entry.queue);
+            advancePackPity(progress, person.tier);
+            people.push(person);
+            if (pack || card) rest.push({...entry, tier:person.tier});
+          }
+          save.draws++;
+          pityAfterPack(people);
+          save.level.lv = progress.lv;
+          save.level.charge = progress.charge;
+          applyLevel();
+        }
+      } finally {
+        save = original;
+        applyLevel();
+      }
+      save.pending = {...firstPack, batch:10, rest};
+      pending = savedPending();
+    }
 
     // Observe existing UI updates instead of polling or replacing game functions.
     const observer = new MutationObserver(refresh);

@@ -14,6 +14,11 @@ const bridge = `Object.defineProperty(window,'game',{value:{
  get viewed(){return viewed},get ready(){return canAdvanceResult()},
  get artReady(){return [...POKE_IMAGES.values()].every(image=>image.complete&&image.naturalWidth>0)},
  draw(key){return drawFromPack(key).person},createPending(){createPending()},
+ get packKeys(){return Object.keys(PACK_KINDS).flatMap(kind=>(PACK_KINDS[kind].famous?[1]:[1,3,5,10]).map(size=>kind+':'+size))},
+ pauseTear(){recoverPackInput()},
+ deferTrophies(){trophyReady=false},settleTrophies(){trophyReady=true;checkTrophies()},
+ seedDraws(value){const original=drawFromPack;drawFromPack=(...args)=>{const random=Math.random;try{Math.random=()=>((value=(Math.imul(value,1664525)+1013904223)>>>0)/4294967296);return original(...args)}finally{Math.random=random}}},
+ instantSingle(){show('home');revealQueue=[];createPending();setTear(1);finishPack()},
  store(){storeSave()},sync(){syncCurrentPack()}
 }});`;
 function instrument(html) {
@@ -110,6 +115,132 @@ try {
     passed.push(`${prefix}: original layout, single, automatic ten-pull, summary/details, binder, market, trophies, reload`);
     await subject.context.close(); await reference.context.close();
   }
+
+  const catalog=await setup({seed:seed()});
+  const packKeys=await catalog.page.evaluate(()=>game.packKeys);
+  await catalog.context.close();
+  for(const key of packKeys){
+    const batch=await setup({mobile:key.endsWith(':10')||key==='goldFamous:1',seed:{...seed(),packs:{[key]:12,'base:1':key==='base:1'?12:7},currentPack:key}});
+    const size=Number(key.split(':')[1]);
+    await batch.page.evaluate(()=>game.createPending());
+    const predrawn=await batch.page.evaluate(()=>[game.pending.id,...game.save.pending.rest.map(card=>Number(card.key.split(':')[0]))]);
+    await batch.page.evaluate(()=>{const button=document.querySelector('#basicTenPull');button.click();button.click();});
+    await batch.page.waitForFunction(()=>game.screen==='result');
+    const actual=await batch.page.evaluate(key=>({
+      people:[game.viewed,...game.queue].map(person=>({id:person.id,tier:person.tier,types:person.pokemon.types})),
+      total:game.total,left:game.save.packs[key],draws:game.save.draws,level:game.save.level,
+      basic:game.save.packs['base:1'],pending:game.save.pending
+    }),key);
+    check(actual.total===size*10&&actual.people.length===size*10,`${key}: ten full packs retain all cards`);
+    check(actual.left===2&&actual.draws===11,`${key}: exactly ten packs consumed and counted despite duplicate tap`);
+    check(await batch.page.locator('#againDots i').count()<=10,`${key}: progress dots fit the original button`);
+    check(await batch.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`${key}: reveal fits viewport`);
+    if(key!=='base:1')check(actual.basic===7,`${key}: other inventory untouched`);
+    check(actual.people.slice(0,size).map(p=>p.id).join(',')===predrawn.join(','),`${key}: existing pre-draw retained`);
+    const exp=actual.people.reduce((sum,p)=>sum+[1,2,5,10,50][p.tier],0);
+    check(actual.level.lv===1+Math.floor(exp/10)&&actual.level.charge===exp%10,`${key}: all card experience awarded`);
+    if(key==='goldFamous:1'){
+      check(actual.people.every(person=>person.tier>=3),'golden batch retains SSR/UR pool');
+      await batch.page.waitForSelector('#tenPullSummary:visible',{timeout:35000});
+      check(await batch.page.locator('[data-summary-index]').count()===10,'golden ten-pack automatic summary');
+      await batch.page.screenshot({path:`${output}/mobile-any-pack-summary.png`});
+    }
+    const themes={africa:['grass','bug'],asia:['fire','fighting'],europe:['water','ice'],americas:['electric','flying'],oceania:['psychic','ghost']};
+    const types=themes[key.split(':')[0]];
+    if(types)check(actual.people.every(person=>person.types.some(type=>types.includes(type))),`${key}: theme pool retained`);
+    check(!batch.errors.length,batch.errors.join('\n'));
+    await batch.context.close();
+    console.log(`Verified ten-pack batch: ${key}`);
+  }
+  passed.push(`all ${packKeys.length} pack variants: exact ten-pack cost, 10/30/50/100 cards, predraw, experience, pools, double taps and golden automatic summary`);
+
+  const selection=await setup({mobile:true,seed:{...seed(),packs:{'base:1':10,'goldFamous:1':10,'rare:1':9,'base:3':6,'base:5':6}}});
+  await selection.page.locator('[data-pack="goldFamous:1"]').click({force:true});
+  await selection.page.waitForFunction(()=>document.querySelector('#basicTenPull').textContent.includes('黄金传说包'));
+  check(await selection.page.locator('#basicTenPull').isEnabled(),'equal-count selection updates ten-pull target');
+  await selection.page.screenshot({path:`${output}/mobile-any-pack-home.png`});
+  await selection.page.locator('[data-pack="rare:1"]').click({force:true});
+  await selection.page.waitForFunction(()=>document.querySelector('#basicTenPull').textContent.includes('9 包'));
+  check(await selection.page.locator('#basicTenPull').isDisabled(),'nine selected packs blocked even with ten other packs');
+  await selection.page.locator('[data-pack="base:3"]').click({force:true});
+  await selection.page.waitForFunction(()=>document.querySelector('#basicTenPull').textContent.includes('3张'));
+  check(await selection.page.locator('#basicTenPull').isDisabled(),'different pack sizes cannot be pooled');
+  await selection.context.close();
+
+  const interrupted=await setup({seed:{...seed(),packs:{'rare:10':10,'base:1':10},currentPack:'rare:10'}});
+  await interrupted.page.evaluate(()=>{document.querySelector('#basicTenPull').click();game.pauseTear();});
+  const batchPending=await interrupted.page.evaluate(()=>JSON.stringify(game.save.pending));
+  check(JSON.parse(batchPending).rest.length===99,'all 100 predrawn cards saved before opening');
+  await interrupted.page.locator('[data-pack="base:1"]').click({force:true});
+  await interrupted.page.waitForFunction(()=>game.save.currentPack==='base:1');
+  await interrupted.page.reload({waitUntil:'networkidle'});
+  check(await interrupted.page.evaluate(expected=>{
+    const actual=game.save.parked['rare:10'],prior=JSON.parse(expected),fields=p=>[p.pack,p.batch,p.cards,p.rest];
+    return JSON.stringify(fields(actual))===JSON.stringify(fields(prior));
+  },batchPending),'parked hundred-card batch survives reload');
+  await interrupted.page.locator('[data-pack="rare:10"]').click({force:true});
+  await interrupted.page.waitForFunction(()=>game.save.currentPack==='rare:10');
+  await interrupted.page.evaluate(()=>game.createPending());
+  const restored=await interrupted.page.evaluate(()=>[game.save.pending.batch,game.save.pending.rest.length,game.save.packs['rare:10']]);
+  check(restored.join(',')==='10,99,10','batch resumes intact with no packs spent before tearing');
+  await interrupted.page.reload({waitUntil:'networkidle'});
+  const expectedIds=[JSON.parse(batchPending).cards[0],...JSON.parse(batchPending).rest.map(card=>card.key)];
+  await interrupted.page.locator('#pouch').click();
+  await interrupted.page.waitForFunction(()=>game.screen==='result');
+  check(await interrupted.page.evaluate(ids=>[game.viewed,...game.queue].map(p=>`${p.id}:0`).join(',')===ids.join(',')&&!game.save.packs['rare:10']&&game.save.packs['base:1']===10,expectedIds),'resumed batch delivers all predetermined results and exact cost');
+  await interrupted.context.close();
+
+  for(const failure of ['backup','prepare','finish']){
+    const quota=await setup({seed:{...seed(10)}});
+    await quota.page.evaluate(({key,failure})=>{
+      window.restoreStorage=Storage.prototype.setItem;
+      Storage.prototype.setItem=function(name,value){
+        if(name===key+':ten-pull-backup'&&failure==='backup'||name===key&&failure==='prepare'||name===key&&failure==='finish'&&JSON.parse(value).draws>1)throw new DOMException('Storage full','QuotaExceededError');
+        return window.restoreStorage.call(this,name,value);
+      };
+      document.querySelector('#basicTenPull').click();
+    },{key:store,failure});
+    await quota.page.waitForFunction(()=>document.querySelector('#basicTenPullStatus').textContent.includes('未能'));
+    check(await quota.page.evaluate(()=>game.save.packs['base:1']===10&&game.save.draws===1&&game.save.keys.length===0),'storage failure keeps inventory and collection intact: '+failure);
+    await quota.page.evaluate(()=>{Storage.prototype.setItem=window.restoreStorage;});
+    await quota.page.reload({waitUntil:'networkidle'});
+    check(await quota.page.evaluate(()=>game.save.packs['base:1']===10&&game.save.draws===1),'storage failure reload retains balance: '+failure);
+    if(failure==='finish'){
+      check(await quota.page.evaluate(()=>game.save.pending.batch===10),'saved batch retained after result storage failure');
+      await quota.page.locator('#basicTenPull').click();
+      await quota.page.waitForFunction(()=>game.screen==='result');
+      check(await quota.page.evaluate(()=>!game.save.packs['base:1']&&game.save.draws===11),'saved batch retries successfully');
+    }
+    await quota.context.close();
+  }
+  passed.push('selected-pack availability, equal-count switching, no mixed sizes, hundred-card reload/parking/resume, storage failure rollback and retry');
+
+  for(const key of ['base:1','base:3','base:10','rare:5','goldFamous:1']){
+    const fixture={...seed(10),packs:{[key]:10},currentPack:key,level:{lv:99,charge:8}};
+    const together=await setup({seed:fixture}),separate=await setup({seed:fixture});
+    // Compare pack rewards independently of when the presentation pays trophy bonuses.
+    await together.page.evaluate(()=>{game.seedDraws(123456);game.deferTrophies();});
+    await separate.page.evaluate(()=>{game.seedDraws(123456);game.deferTrophies();});
+    await together.page.locator('#basicTenPull').click();
+    await together.page.waitForFunction(()=>game.screen==='result');
+    const batchIds=await together.page.evaluate(()=>[game.viewed,...game.queue].map(person=>person.id)),singleIds=[];
+    for(let pack=0;pack<10;pack++){
+      await separate.page.evaluate(()=>game.instantSingle());
+      await separate.page.waitForFunction(()=>game.screen==='result');
+      singleIds.push(...await separate.page.evaluate(()=>[game.viewed,...game.queue].map(person=>person.id)));
+    }
+    check(batchIds.join(',')===singleIds.join(','),`${key}: batch cards equal ten ordinary openings with the same random draws`);
+    const state=page=>page.evaluate(()=>{
+      const {draws,level,pity,pitySR,urPity,chests}=game.save;
+      return {draws,level,pity,pitySR,urPity,chests};
+    });
+    check(JSON.stringify(await state(together.page))===JSON.stringify(await state(separate.page)),`${key}: level, pity and rewards equal ten ordinary openings`);
+    await together.page.evaluate(()=>game.settleTrophies());
+    await separate.page.evaluate(()=>game.settleTrophies());
+    check(JSON.stringify(await state(together.page))===JSON.stringify(await state(separate.page)),`${key}: trophy bonuses match after both presentations settle`);
+    await together.context.close();await separate.context.close();
+  }
+  passed.push('seeded comparison with ten actual single-pack openings: same cards, levels, chests and pity including crossing level 100');
 
   const migration=await setup({legacy:{owned:{25:'2026-12-07',133:'2026-12-07'},tickets:17,pulls:3}});
   check(await migration.page.evaluate(()=>game.save.keys.includes('25:0')&&game.save.keys.includes('133:0')&&game.save.packs['base:1']===17),'previous version save migration');
